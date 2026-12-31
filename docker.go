@@ -388,6 +388,29 @@ func listContainers() ([]ContainerInfo, error) {
 	return result, nil
 }
 
+// containerIP returns the current address of a container. Container addresses
+// can change after a restart or network reconnect, so callers that keep a
+// long-lived forward should resolve this immediately before dialing.
+func containerIP(containerID string) (string, error) {
+	httpClient, _, err := newDockerClient()
+	if err != nil {
+		return "", fmt.Errorf("failed to connect to docker: %w", err)
+	}
+
+	var inspect containerInspect
+	if err := dockerGet(httpClient, "containers/"+containerID+"/json", &inspect); err != nil {
+		return "", fmt.Errorf("failed to inspect container %s: %w", containerID, err)
+	}
+	if inspect.NetworkSettings != nil {
+		for _, network := range inspect.NetworkSettings.Networks {
+			if network.IPAddress != "" {
+				return network.IPAddress, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("container %s has no IP address", containerID)
+}
+
 // ContainerStats holds CPU and memory metrics for a single container.
 type ContainerStats struct {
 	ID             string  `json:"id"`

@@ -150,10 +150,31 @@ func (fm *ForwardManager) acceptLoop(f *forward) {
 func (fm *ForwardManager) handleConn(clientConn net.Conn, f *forward) {
 	defer clientConn.Close()
 
-	target := fmt.Sprintf("%s:%d", f.info.ContainerIP, f.info.ContainerPort)
+	fm.mu.Lock()
+	info := f.info
+	fm.mu.Unlock()
+
+	// Resolve the address for every connection. Docker may assign a different
+	// IP after a container restart, while the local forwarding listener remains
+	// active.
+	ip, err := containerIP(info.ContainerID)
+	if err != nil {
+		log.Printf("forward %s: resolve container %s failed: %v", info.ID, info.ContainerID, err)
+		return
+	}
+	if ip != info.ContainerIP {
+		fm.mu.Lock()
+		if current, ok := fm.forwards[info.ID]; ok {
+			current.info.ContainerIP = ip
+		}
+		fm.mu.Unlock()
+		fm.broadcast()
+	}
+
+	target := fmt.Sprintf("%s:%d", ip, info.ContainerPort)
 	targetConn, err := net.DialTimeout("tcp", target, dialTimeout)
 	if err != nil {
-		log.Printf("forward %s: dial %s failed: %v", f.info.ID, target, err)
+		log.Printf("forward %s: dial %s failed: %v", info.ID, target, err)
 		return
 	}
 	defer targetConn.Close()
